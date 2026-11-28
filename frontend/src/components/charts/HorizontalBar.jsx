@@ -68,7 +68,7 @@ const HorizontalBar = ({
       }
       window.removeEventListener('resize', updateDimensions);
     };
-  }, []);
+  }, [data.length]);
 
   const formatCurrency = (value) => {
     if (!currencyFormat) return value;

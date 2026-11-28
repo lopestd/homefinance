@@ -52,7 +52,7 @@ const PieChart = ({
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', updateDimensions);
     };
-  }, []);
+  }, [data.length]);
 
   const formatCurrency = (value) => {
     if (!currencyFormat) return value;

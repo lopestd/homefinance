@@ -3,6 +3,8 @@ import useRelatorios from "../hooks/useRelatorios";
 import useSaldoAcumulado from "../hooks/useSaldoAcumulado";
 import { formatCurrency, MONTHS_ORDER } from "../utils/appUtils";
 import { TabNavigation } from "../components/reports";
+import ReportSearch from "../components/reports/ReportSearch";
+import { filterGroupedReportRows, normalizeReportSearch, sumReportFields } from "../utils/reportSearch";
 import { AreaChart, HorizontalBar, PieChart } from "../components/charts";
 import { KPICard } from "../components/dashboard";
 import Modal from "../components/Modal";
@@ -10,9 +12,10 @@ import Modal from "../components/Modal";
 const CREDITO_TAG = "[CREDITO]";
 
 const normalizeText = (value) =>
-  String(value || "")
+  String(value ?? "")
     .normalize("NFD")
     .replace(/\p{Diacritic}/gu, "")
+    .replace(/\s+/g, " ")
     .toLowerCase()
     .trim();
 
@@ -92,10 +95,14 @@ const formatDate = (value) => {
   return date.toLocaleDateString("pt-BR", { timeZone: "UTC" });
 };
 
-const MetricCard = ({ title, value, subtitle, tone = "neutral" }) => (
+const MetricCard = ({ title, value, subtitle, tone = "neutral", onValueClick }) => (
   <div className={`reports-metric-card reports-metric-card--${tone}`}>
     <span className="reports-metric-card__label">{title}</span>
-    <strong className="reports-metric-card__value">{value}</strong>
+    {onValueClick ? (
+      <button type="button" className="reports-metric-card__value reports-metric-card__value--action" onClick={onValueClick} aria-label={`Ver lançamentos: ${title}, ${value}`}>
+        {value}
+      </button>
+    ) : <strong className="reports-metric-card__value">{value}</strong>}
     {subtitle ? <span className="reports-metric-card__subtitle">{subtitle}</span> : null}
   </div>
 );
@@ -147,6 +154,14 @@ const RelatoriosPage = ({
 }) => {
   const [activeTab, setActiveTab] = useState("visao-geral");
   const [selectedGastoGrupo, setSelectedGastoGrupo] = useState(null);
+  const [searchGastos, setSearchGastos] = useState("");
+  const [termosGastos, setTermosGastos] = useState([]);
+  const adicionarTermoGasto = () => {
+    const termo = searchGastos.trim();
+    if (!termo) return;
+    setTermosGastos((termos) => termos.some((item) => normalizeReportSearch(item) === normalizeReportSearch(termo)) ? termos : [...termos, termo]);
+    setSearchGastos("");
+  };
 
   const {
     filters,
@@ -368,16 +383,6 @@ const RelatoriosPage = ({
       };
     }),
     [mesesSelecionados, calcResumoFluxo, saldoAcumuladoMap]
-  );
-
-  const fluxoChartData = useMemo(
-    () => fluxoMensal.map((item) => ({
-      name: item.mes.slice(0, 3),
-      receitas: item.receitasRecebidas,
-      despesas: item.despesasPagas,
-      saldo: item.saldoAcumulado
-    })),
-    [fluxoMensal]
   );
 
   const fluxoSeries = useMemo(
@@ -631,9 +636,9 @@ const RelatoriosPage = ({
       .sort((a, b) => Math.abs(b.referencia) - Math.abs(a.referencia));
   }, [gastosCanonicos]);
 
-  const categoriasCartaoResumo = useMemo(() => {
+  const getCategoriasCartaoResumo = useCallback((eventos) => {
     const map = new Map();
-    gastosCanonicos
+    eventos
       .filter((row) => row.origem === "Cartao")
       .forEach((row) => {
         const current = map.get(row.categoria) || {
@@ -654,7 +659,7 @@ const RelatoriosPage = ({
       });
 
     return Array.from(map.values()).sort((a, b) => b.consumo - a.consumo);
-  }, [gastosCanonicos]);
+  }, []);
 
   const gastosTotais = useMemo(
     () => gastosResumo.reduce(
@@ -888,6 +893,22 @@ const RelatoriosPage = ({
     []
   );
 
+  const gastosFiltrados = useMemo(() => filterGroupedReportRows(gastosResumo, columnsGastosResumo, [...termosGastos, searchGastos]), [gastosResumo, columnsGastosResumo, termosGastos, searchGastos]);
+  const totaisGastosFiltrados = sumReportFields(gastosFiltrados, ["referencia", "realizado", "aberto"]);
+  const abrirGastosFiltrados = () => {
+    const lancamentos = sortLancamentosByMesData(gastosFiltrados.flatMap((grupo) => grupo.lancamentos));
+    setSelectedGastoGrupo({
+      modalScope: "filtro",
+      categoria: "Todas as categorias",
+      descricao: "Todos os grupos encontrados",
+      ...totaisGastosFiltrados,
+      quantidade: lancamentos.length,
+      lancamentos
+    });
+  };
+  const fluxoChartData = fluxoMensal.map((item) => ({ name: item.mes.slice(0, 3), receitas: item.receitasRecebidas, despesas: item.despesasPagas, saldo: item.saldoAcumulado }));
+  const categoriasCartaoResumo = useMemo(() => getCategoriasCartaoResumo(gastosCanonicos), [getCategoriasCartaoResumo, gastosCanonicos]);
+
   return (
     <div className="page-grid reports-page reports-page--reimagined">
       <section className="panel reports-header">
@@ -1092,10 +1113,13 @@ const RelatoriosPage = ({
 
         {activeTab === "gastos" && (
           <>
+            <section className="panel">
+              <ReportSearch label="Pesquisar gastos" value={searchGastos} onChange={setSearchGastos} terms={termosGastos} onAdd={adicionarTermoGasto} onRemove={(index) => setTermosGastos((terms) => terms.filter((_, i) => i !== index))} onClear={() => { setTermosGastos([]); setSearchGastos(""); }} count={gastosFiltrados.length} total={gastosResumo.length} />
+            </section>
             <section className="reports-metrics-grid">
-              <MetricCard title="Grupos de gastos" value={String(gastosResumo.length)} subtitle="Linhas agrupadas por categoria e descricao" tone="neutral" />
-              <MetricCard title="Despesa total" value={formatCurrency(gastosTotais.referencia)} subtitle="Base canonica dos lancamentos de gasto" tone="negative" />
-              <MetricCard title="Despesa paga" value={formatCurrency(gastosTotais.realizado)} subtitle={`Em aberto ${formatCurrency(gastosTotais.aberto)}`} tone="highlight" />
+              <MetricCard title="Grupos de gastos" value={String(gastosFiltrados.length)} subtitle="Clique no número para ver os lançamentos" tone="neutral" onValueClick={abrirGastosFiltrados} />
+              <MetricCard title="Despesa total" value={formatCurrency(totaisGastosFiltrados.referencia)} subtitle="Clique no valor para ver os lançamentos" tone="negative" onValueClick={abrirGastosFiltrados} />
+              <MetricCard title="Despesa paga" value={formatCurrency(totaisGastosFiltrados.realizado)} subtitle={`Em aberto ${formatCurrency(totaisGastosFiltrados.aberto)}`} tone="highlight" />
             </section>
 
             {!consistenciaCategoriasGastos.ok && (
@@ -1135,8 +1159,8 @@ const RelatoriosPage = ({
               </div>
               <DataTable
                 columns={columnsGastosResumo}
-                rows={gastosResumo}
-                emptyMessage="Sem gastos no periodo."
+                rows={gastosFiltrados}
+                emptyMessage={searchGastos.trim() || termosGastos.length ? "Nenhum resultado para a pesquisa." : "Sem gastos no periodo."}
                 onRowClick={(row) => setSelectedGastoGrupo({ ...row, modalScope: "gastos" })}
               />
             </section>
@@ -1168,9 +1192,11 @@ const RelatoriosPage = ({
         open={Boolean(selectedGastoGrupo)}
         title={
           selectedGastoGrupo
-            ? selectedGastoGrupo.modalScope === "categorias"
-              ? `Detalhamento da categoria - ${selectedGastoGrupo.categoria}`
-              : `Detalhamento de gastos - ${selectedGastoGrupo.categoria} / ${selectedGastoGrupo.descricao}`
+            ? selectedGastoGrupo.modalScope === "filtro"
+              ? "Lançamentos encontrados"
+              : selectedGastoGrupo.modalScope === "categorias"
+                ? `Detalhamento da categoria - ${selectedGastoGrupo.categoria}`
+                : `Detalhamento de gastos - ${selectedGastoGrupo.categoria} / ${selectedGastoGrupo.descricao}`
             : "Detalhamento de gastos"
         }
         onClose={() => setSelectedGastoGrupo(null)}
@@ -1211,18 +1237,20 @@ const RelatoriosPage = ({
 
           <div className="reports-section-head reports-gastos-modal__head">
             <div>
-              <h4 className="report-card__title">Lancamentos do grupo</h4>
+              <h4 className="report-card__title">{selectedGastoGrupo?.modalScope === "filtro" ? "Lançamentos do filtro" : "Lancamentos do grupo"}</h4>
               <p className="reports-section-head__subtitle">
-                {selectedGastoGrupo
+                {selectedGastoGrupo?.modalScope === "filtro"
+                  ? `${selectedGastoGrupo.quantidade} lançamento(s) nos grupos encontrados`
+                  : selectedGastoGrupo
                   ? `Origem ${selectedGastoGrupo.origem || "-"} | Tipo ${selectedGastoGrupo.tipoGasto || "-"} | ${selectedGastoGrupo.quantidade} lancamento(s) no agrupamento`
                   : "Detalhamento dos lancamentos que compoem a linha selecionada."}
               </p>
             </div>
           </div>
           <DataTable
-            columns={columnsGastosDetalhados}
+            columns={selectedGastoGrupo?.modalScope === "filtro" ? [{ key: "categoria", label: "Categoria" }, ...columnsGastosDetalhados] : columnsGastosDetalhados}
             rows={selectedGastoGrupo?.lancamentos || []}
-            emptyMessage="Sem lancamentos para este grupo."
+            emptyMessage={selectedGastoGrupo?.modalScope === "filtro" ? "Nenhum lançamento encontrado." : "Sem lancamentos para este grupo."}
             className="reports-table--compact reports-gastos-modal__table"
           />
         </div>
