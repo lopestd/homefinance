@@ -1,4 +1,5 @@
-.hf-dashboard-page {
+.hf-dashboard-page,
+.reports-page {
   --hf-card-bg: #ffffff;
   --hf-page-bg: #f7f9fc;
   --hf-border: #e6ebf2;
@@ -12,6 +13,9 @@
   --hf-red: #dc2335;
   --hf-purple: #6d35b7;
   --hf-shadow: 0 8px 22px rgba(15, 23, 42, 0.045);
+}
+
+.hf-dashboard-page {
   gap: 16px;
   color: var(--hf-text);
 }

@@ -1,0 +1,10 @@
+**
+!frontend/
+!frontend/**
+!backend/
+!backend/**
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/.npmrc

@@ -10,10 +10,22 @@ Configuração Docker local do HomeFinance sem usar `build_docker`.
 
 ## Arquivos
 
-- `Dockerfile`: build do frontend e runtime do backend na mesma imagem.
+- `Dockerfile`: compila o frontend e empacota o backend usando uma imagem base local.
 - `docker-compose.local.yml`: sobe apenas o serviço `homefinance-local`.
 - `.env.docker.local.example`: template de variáveis obrigatórias.
 - `homefinance_local.sh`: script facilitado para subir/parar/ver logs/status.
+
+## Base e dependências locais
+
+O script reserva a imagem `homefinance-local-base:local` a partir de uma imagem
+HomeFinance que já esteja na máquina. Essa base é reutilizada nos próximos
+builds. Em outra máquina, importe uma imagem base compatível com `docker load`
+e informe sua tag com `HOMEFINANCE_LOCAL_BASE_IMAGE`. A base precisa ter Node e
+npm e, se o Argon2 exigir compilação, os cabeçalhos do Node e o compilador.
+
+O build usa os pacotes presentes no cache npm do host e executa sem rede.
+Se uma dependência nova causar `ENOTCACHED`, abasteça o cache npm do host
+em um ambiente com acesso ao registry npm antes de repetir o build.
 
 ## Como executar (script facilitado)
 
@@ -28,6 +40,7 @@ Configuração Docker local do HomeFinance sem usar `build_docker`.
 3. Ajustar os valores de banco e JWT nesse arquivo e executar novamente:
 
 ```bash
+./Build_Docker_Local/homefinance_local.sh build
 ./Build_Docker_Local/homefinance_local.sh up
 ```
 
@@ -44,6 +57,9 @@ Configuração Docker local do HomeFinance sem usar `build_docker`.
 ./Build_Docker_Local/homefinance_local.sh logs
 ./Build_Docker_Local/homefinance_local.sh status
 ```
+
+`build` gera a imagem sem iniciar o serviço. `up` e `restart` só sobem a
+aplicação depois de concluir o build local.
 
 ## Observações
 

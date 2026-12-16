@@ -1,12 +1,10 @@
 ﻿import { useCallback, useMemo, useState } from "react";
 import useRelatorios from "../hooks/useRelatorios";
-import useSaldoAcumulado from "../hooks/useSaldoAcumulado";
 import { formatCurrency, MONTHS_ORDER } from "../utils/appUtils";
 import { TabNavigation } from "../components/reports";
 import ReportSearch from "../components/reports/ReportSearch";
 import { filterGroupedReportRows, normalizeReportSearch, sumReportFields } from "../utils/reportSearch";
-import { AreaChart, HorizontalBar, PieChart } from "../components/charts";
-import { KPICard } from "../components/dashboard";
+import ReportsAnalysis from "../components/reports/ReportsAnalysis";
 import Modal from "../components/Modal";
 
 const CREDITO_TAG = "[CREDITO]";
@@ -56,37 +54,12 @@ const getDescricaoAgrupada = (descricao, tipoRecorrencia) => {
 const isCreditoLancamento = (lancamento) =>
   Number(lancamento?.valor) < 0 || String(lancamento?.descricao || "").startsWith(CREDITO_TAG);
 
-const resolveLimiteCartao = (cartao, orcamentoId, mes) => {
-  const limitesMensais = cartao?.limitesMensais || {};
-
-  const nestedValue = limitesMensais?.[String(orcamentoId)]?.[mes];
-  if (nestedValue !== undefined && nestedValue !== null && nestedValue !== "") {
-    return Number(nestedValue) || 0;
-  }
-
-  // Compatibilidade com payload legado (flat).
-  const flatValue = limitesMensais?.[mes];
-  if (flatValue !== undefined && flatValue !== null && flatValue !== "") {
-    return Number(flatValue) || 0;
-  }
-
-  return 0;
-};
-
 const getSignedLancamentoValor = (lancamento) => {
   const valor = Math.abs(Number(lancamento?.valor) || 0);
   return isCreditoLancamento(lancamento) ? -valor : valor;
 };
 
 const roundMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
-
-const formatPercent = (value) => {
-  if (value === null || value === undefined || Number.isNaN(value)) return "-";
-  return `${value.toLocaleString("pt-BR", {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1
-  })}%`;
-};
 
 const formatDate = (value) => {
   if (!value) return "-";
@@ -129,7 +102,7 @@ const DataTable = ({ columns, rows, emptyMessage, className = "", onRowClick }) 
             <tr
               key={row.id || `${row.categoria || row.mes || "row"}-${index}`}
               onClick={onRowClick ? () => onRowClick(row) : undefined}
-              style={onRowClick ? { cursor: "pointer" } : undefined}
+              className={onRowClick ? "reports-table__row--interactive" : undefined}
             >
               {columns.map((column) => (
                 <td key={column.key}>{column.render ? column.render(row) : row[column.key]}</td>
@@ -178,17 +151,6 @@ const RelatoriosPage = ({
     [orcamentos, effectiveOrcamentoId]
   );
 
-  const anoOrcamento = Number.parseInt(currentOrcamento?.label, 10) || new Date().getFullYear();
-  const { saldos } = useSaldoAcumulado(effectiveOrcamentoId, anoOrcamento);
-
-  const saldoAcumuladoMap = useMemo(() => {
-    const map = new Map();
-    (saldos || []).forEach((saldo) => {
-      map.set(saldo.mesNome, Number(saldo.saldoFinal) || 0);
-    });
-    return map;
-  }, [saldos]);
-
   const categoriasMap = useMemo(
     () => new Map((categorias || []).map((categoria) => [categoria.id, categoria.nome])),
     [categorias]
@@ -219,11 +181,6 @@ const RelatoriosPage = ({
     [getMesesItem]
   );
 
-  const receitasOrcamento = useMemo(
-    () => receitas.filter((receita) => String(receita.orcamentoId) === String(effectiveOrcamentoId)),
-    [receitas, effectiveOrcamentoId]
-  );
-
   const despesasOrcamento = useMemo(
     () => despesas.filter((despesa) => String(despesa.orcamentoId) === String(effectiveOrcamentoId)),
     [despesas, effectiveOrcamentoId]
@@ -238,160 +195,12 @@ const RelatoriosPage = ({
     );
   }, []);
 
-  const despesasTecnicas = useMemo(
-    () => despesasOrcamento.filter((despesa) => isFaturaTecnica(despesa)),
-    [despesasOrcamento, isFaturaTecnica]
-  );
-
   const lancamentosPeriodo = useMemo(
     () => lancamentosCartao.filter((lancamento) =>
       String(lancamento.orcamentoId) === String(effectiveOrcamentoId) &&
       countOcorrencias(lancamento, mesesSelecionadosSet) > 0
     ),
     [lancamentosCartao, effectiveOrcamentoId, countOcorrencias, mesesSelecionadosSet]
-  );
-
-  const resumoCartoesMensal = useMemo(() => {
-    const rows = [];
-
-    (cartoes || []).forEach((cartao) => {
-      mesesSelecionados.forEach((mes) => {
-        const lancamentosMes = lancamentosPeriodo.filter((lancamento) => {
-          if (String(lancamento.cartaoId) !== String(cartao.id)) return false;
-          return getMesesItem(lancamento).includes(mes);
-        });
-
-        const creditos = lancamentosMes
-          .filter((lancamento) => isCreditoLancamento(lancamento))
-          .reduce((acc, lancamento) => acc + Math.abs(Number(lancamento.valor) || 0), 0);
-
-        const debitos = lancamentosMes
-          .filter((lancamento) => !isCreditoLancamento(lancamento))
-          .reduce((acc, lancamento) => acc + Math.abs(Number(lancamento.valor) || 0), 0);
-
-        const fixo = lancamentosMes
-          .filter((lancamento) => lancamento.tipoRecorrencia === "FIXO" && !isCreditoLancamento(lancamento))
-          .reduce((acc, lancamento) => acc + Math.abs(Number(lancamento.valor) || 0), 0);
-
-        const parcelado = lancamentosMes
-          .filter((lancamento) => lancamento.tipoRecorrencia === "PARCELADO" && !isCreditoLancamento(lancamento))
-          .reduce((acc, lancamento) => acc + Math.abs(Number(lancamento.valor) || 0), 0);
-
-        const eventual = Math.max(debitos - fixo - parcelado, 0);
-        const liquido = Math.max(debitos - creditos, 0);
-        const limite = resolveLimiteCartao(cartao, effectiveOrcamentoId, mes);
-        const utilizacao = limite > 0 ? (liquido / limite) * 100 : 0;
-        const fechada = cartao.faturasFechadas?.includes(mes) || false;
-
-        if (lancamentosMes.length > 0 || limite > 0 || fechada) {
-          rows.push({
-            id: `${cartao.id}-${mes}`,
-            cartaoId: cartao.id,
-            cartao: cartao.nome,
-            mes,
-            limite,
-            fixo,
-            parcelado,
-            eventual,
-            creditos,
-            debitos,
-            liquido,
-            utilizacao,
-            situacao: fechada ? "Fechada" : "Aberta"
-          });
-        }
-      });
-    });
-
-    return rows;
-  }, [cartoes, mesesSelecionados, lancamentosPeriodo, getMesesItem, effectiveOrcamentoId]);
-
-  const calcResumoFluxo = useCallback(
-    (monthsSet) => {
-      let receitasPrevistas = 0;
-      let receitasRecebidas = 0;
-      let despesasPrevistas = 0;
-      let despesasPagas = 0;
-
-      receitasOrcamento.forEach((receita) => {
-        const ocorrencias = countOcorrencias(receita, monthsSet);
-        if (ocorrencias === 0) return;
-        const valor = Number(receita.valor) || 0;
-        receitasPrevistas += valor * ocorrencias;
-        if (receita.status === "Recebido") receitasRecebidas += valor * ocorrencias;
-      });
-
-      despesasOrcamento.forEach((despesa) => {
-        const ocorrencias = countOcorrencias(despesa, monthsSet);
-        if (ocorrencias === 0) return;
-        const valor = Number(despesa.valor) || 0;
-        despesasPrevistas += valor * ocorrencias;
-        if (despesa.status === "Pago") despesasPagas += valor * ocorrencias;
-      });
-
-      return { receitasPrevistas, receitasRecebidas, despesasPrevistas, despesasPagas };
-    },
-    [receitasOrcamento, despesasOrcamento, countOcorrencias]
-  );
-
-  const fluxoConsolidado = useMemo(
-    () => (mesesSelecionados.length === 0 ? {
-      receitasPrevistas: 0,
-      receitasRecebidas: 0,
-      despesasPrevistas: 0,
-      despesasPagas: 0
-    } : calcResumoFluxo(mesesSelecionadosSet)),
-    [mesesSelecionados.length, calcResumoFluxo, mesesSelecionadosSet]
-  );
-
-  const totaisTecnicos = useMemo(() => {
-    let previsto = 0;
-    let pago = 0;
-    despesasTecnicas.forEach((despesa) => {
-      const ocorrencias = countOcorrencias(despesa, mesesSelecionadosSet);
-      if (ocorrencias === 0) return;
-      const valor = Number(despesa.valor) || 0;
-      previsto += valor * ocorrencias;
-      if (despesa.status === "Pago") pago += valor * ocorrencias;
-    });
-    return { previsto, pago, aberto: previsto - pago };
-  }, [despesasTecnicas, countOcorrencias, mesesSelecionadosSet]);
-
-  const saldoPrevisto = fluxoConsolidado.receitasPrevistas - fluxoConsolidado.despesasPrevistas;
-  const saldoRealizado = fluxoConsolidado.receitasRecebidas - fluxoConsolidado.despesasPagas;
-  const desvioReceitas = fluxoConsolidado.receitasPrevistas > 0
-    ? ((fluxoConsolidado.receitasRecebidas - fluxoConsolidado.receitasPrevistas) / fluxoConsolidado.receitasPrevistas) * 100
-    : 0;
-  const desvioDespesas = fluxoConsolidado.despesasPrevistas > 0
-    ? ((fluxoConsolidado.despesasPagas - fluxoConsolidado.despesasPrevistas) / fluxoConsolidado.despesasPrevistas) * 100
-    : 0;
-
-  const fluxoMensal = useMemo(
-    () => mesesSelecionados.map((mes) => {
-      const resumoMes = calcResumoFluxo(new Set([mes]));
-      const saldoMes = resumoMes.receitasRecebidas - resumoMes.despesasPagas;
-      return {
-        id: mes,
-        mes,
-        receitasPrevistas: resumoMes.receitasPrevistas,
-        receitasRecebidas: resumoMes.receitasRecebidas,
-        despesasPrevistas: resumoMes.despesasPrevistas,
-        despesasPagas: resumoMes.despesasPagas,
-        previstoMes: resumoMes.receitasPrevistas - resumoMes.despesasPrevistas,
-        saldoMes,
-        saldoAcumulado: saldoAcumuladoMap.get(mes) ?? saldoMes
-      };
-    }),
-    [mesesSelecionados, calcResumoFluxo, saldoAcumuladoMap]
-  );
-
-  const fluxoSeries = useMemo(
-    () => [
-      { dataKey: "receitas", name: "Receitas recebidas", color: "#059669" },
-      { dataKey: "despesas", name: "Despesas pagas", color: "#dc2626" },
-      { dataKey: "saldo", name: "Saldo acumulado", color: "#2563eb" }
-    ],
-    []
   );
 
   const gastosCanonicos = useMemo(() => {
@@ -636,31 +445,6 @@ const RelatoriosPage = ({
       .sort((a, b) => Math.abs(b.referencia) - Math.abs(a.referencia));
   }, [gastosCanonicos]);
 
-  const getCategoriasCartaoResumo = useCallback((eventos) => {
-    const map = new Map();
-    eventos
-      .filter((row) => row.origem === "Cartao")
-      .forEach((row) => {
-        const current = map.get(row.categoria) || {
-          id: row.categoria,
-          categoria: row.categoria,
-          quantidade: 0,
-          consumo: 0,
-          faturaFechada: 0,
-          faturaAberta: 0
-        };
-        map.set(row.categoria, {
-          ...current,
-          quantidade: current.quantidade + 1,
-          consumo: roundMoney(current.consumo + row.referencia),
-          faturaFechada: roundMoney(current.faturaFechada + row.realizado),
-          faturaAberta: roundMoney(current.faturaAberta + row.aberto)
-        });
-      });
-
-    return Array.from(map.values()).sort((a, b) => b.consumo - a.consumo);
-  }, []);
-
   const gastosTotais = useMemo(
     () => gastosResumo.reduce(
       (acc, row) => ({
@@ -700,65 +484,6 @@ const RelatoriosPage = ({
     };
   }, [categoriasTotais, gastosTotais]);
 
-  const categoriasReceitasDetalhadas = useMemo(() => {
-    const map = new Map();
-    receitasOrcamento.forEach((receita) => {
-      const ocorrencias = countOcorrencias(receita, mesesSelecionadosSet);
-      if (ocorrencias === 0) return;
-      const categoria = getCategoriaNome(receita);
-      const descricao = receita.complemento ? `${receita.descricao} - ${receita.complemento}` : receita.descricao || "Sem descricao";
-      const valor = Number(receita.valor) || 0;
-      const previsto = valor * ocorrencias;
-      const recebido = receita.status === "Recebido" ? previsto : 0;
-      const key = `${categoria}::${descricao}`;
-      const current = map.get(key) || { id: key, categoria, descricao, quantidade: 0, previsto: 0, recebido: 0 };
-      map.set(key, {
-        ...current,
-        quantidade: current.quantidade + ocorrencias,
-        previsto: current.previsto + previsto,
-        recebido: current.recebido + recebido
-      });
-    });
-
-    const rows = Array.from(map.values()).map((row) => ({ ...row, emAberto: row.previsto - row.recebido }));
-    const totalPrevisto = rows.reduce((acc, row) => acc + row.previsto, 0);
-    return rows.map((row) => ({
-      ...row,
-      participacao: totalPrevisto > 0 ? (row.previsto / totalPrevisto) * 100 : 0
-    })).sort((a, b) => b.previsto - a.previsto);
-  }, [receitasOrcamento, countOcorrencias, mesesSelecionadosSet, getCategoriaNome]);
-
-  const categoriasReceitasResumo = useMemo(() => {
-    const map = new Map();
-    categoriasReceitasDetalhadas.forEach((row) => {
-      const current = map.get(row.categoria) || { id: row.categoria, categoria: row.categoria, quantidade: 0, descricoes: 0, previsto: 0, recebido: 0 };
-      map.set(row.categoria, {
-        ...current,
-        quantidade: current.quantidade + row.quantidade,
-        descricoes: current.descricoes + 1,
-        previsto: current.previsto + row.previsto,
-        recebido: current.recebido + row.recebido
-      });
-    });
-
-    const rows = Array.from(map.values()).map((row) => ({ ...row, emAberto: row.previsto - row.recebido }));
-    const totalPrevisto = rows.reduce((acc, row) => acc + row.previsto, 0);
-    return rows.map((row) => ({
-      ...row,
-      participacao: totalPrevisto > 0 ? (row.previsto / totalPrevisto) * 100 : 0
-    })).sort((a, b) => b.previsto - a.previsto);
-  }, [categoriasReceitasDetalhadas]);
-
-  const cartoesResumo = useMemo(() => resumoCartoesMensal, [resumoCartoesMensal]);
-
-  const topCategoriaDespesa = categoriasResumo[0] || null;
-  const topCategoriaReceita = categoriasReceitasResumo[0] || null;
-  const topCategoriaAberta = useMemo(
-    () => [...categoriasResumo]
-      .filter((row) => row.aberto > 0)
-      .sort((a, b) => b.aberto - a.aberto)[0] || null,
-    [categoriasResumo]
-  );
   const totalFaturasNaoConciliadas = useMemo(
     () => gastosCanonicos.filter((row) => row.conciliacao === "NAO_CONCILIADA").length,
     [gastosCanonicos]
@@ -771,83 +496,11 @@ const RelatoriosPage = ({
 
   const tabs = useMemo(
     () => [
-      { id: "visao-geral", label: "Visao Geral", icon: "\uD83D\uDCCA" },
+      { id: "visao-geral", label: "Visão Geral", icon: "\uD83D\uDCCA" },
       { id: "fluxo", label: "Fluxo", icon: "\uD83D\uDCC8" },
       { id: "categorias", label: "Categorias", icon: "\uD83C\uDFF7\uFE0F" },
       { id: "gastos", label: "Gastos", icon: "\uD83D\uDCCB" },
-      { id: "cartoes", label: "Cartoes", icon: "\uD83D\uDCB3" }
-    ],
-    []
-  );
-
-  const columnsFluxo = useMemo(
-    () => [
-      { key: "mes", label: "Mes" },
-      { key: "receitasPrevistas", label: "Receita prevista", render: (row) => formatCurrency(row.receitasPrevistas) },
-      { key: "receitasRecebidas", label: "Receita recebida", render: (row) => formatCurrency(row.receitasRecebidas) },
-      { key: "despesasPrevistas", label: "Despesa prevista", render: (row) => formatCurrency(row.despesasPrevistas) },
-      { key: "despesasPagas", label: "Despesa paga", render: (row) => formatCurrency(row.despesasPagas) },
-      {
-        key: "previstoMes",
-        label: "Previsto no Mês",
-        render: (row) => (
-          <span className={row.previstoMes >= 0 ? "reports-value-previsto-positive" : "reports-value-previsto-negative"}>
-            {formatCurrency(row.previstoMes)}
-          </span>
-        )
-      },
-      {
-        key: "saldoMes",
-        label: "Saldo do mes",
-        render: (row) => <span className={row.saldoMes >= 0 ? "reports-value-positive" : "reports-value-negative"}>{formatCurrency(row.saldoMes)}</span>
-      },
-      {
-        key: "saldoAcumulado",
-        label: "Saldo acumulado",
-        render: (row) => <span className={row.saldoAcumulado >= 0 ? "reports-value-positive" : "reports-value-negative"}>{formatCurrency(row.saldoAcumulado)}</span>
-      }
-    ],
-    []
-  );
-
-  const columnsCategoriasResumo = useMemo(
-    () => [
-      { key: "categoria", label: "Categoria" },
-      { key: "descricoes", label: "Grupos" },
-      { key: "origem", label: "Origem" },
-      { key: "tipoGasto", label: "Tipo de Gasto" },
-      { key: "quantidade", label: "Qtd. Lancamentos" },
-      { key: "referencia", label: "Total", render: (row) => formatCurrency(row.referencia) },
-      { key: "realizado", label: "Realizado", render: (row) => formatCurrency(row.realizado) },
-      {
-        key: "aberto",
-        label: "Em aberto",
-        render: (row) => <span className={row.aberto > 0 ? "reports-value-warning" : "reports-value-positive"}>{formatCurrency(row.aberto)}</span>
-      }
-    ],
-    []
-  );
-
-  const columnsCartoesResumo = useMemo(
-    () => [
-      { key: "cartao", label: "Cartao" },
-      { key: "mes", label: "Mes" },
-      { key: "limite", label: "Limite", render: (row) => formatCurrency(row.limite) },
-      { key: "fixo", label: "Fixo", render: (row) => formatCurrency(row.fixo) },
-      { key: "parcelado", label: "Parcelado", render: (row) => formatCurrency(row.parcelado) },
-      { key: "eventual", label: "Eventual", render: (row) => formatCurrency(row.eventual) },
-      { key: "creditos", label: "Creditos", render: (row) => formatCurrency(row.creditos) },
-      { key: "liquido", label: "Liquido", render: (row) => formatCurrency(row.liquido) },
-      {
-        key: "utilizacao",
-        label: "Utilizacao",
-        render: (row) => <span className={row.utilizacao > 90 ? "reports-value-danger" : "reports-value-neutral"}>{formatPercent(row.utilizacao)}</span>
-      },
-      {
-        key: "situacao",
-        label: "Situacao",
-        render: (row) => <span className={`reports-pill reports-pill--${row.situacao === "Fechada" ? "closed" : "open"}`}>{row.situacao}</span>
-      }
+      { id: "cartoes", label: "Cartões", icon: "\uD83D\uDCB3" }
     ],
     []
   );
@@ -906,23 +559,13 @@ const RelatoriosPage = ({
       lancamentos
     });
   };
-  const fluxoChartData = fluxoMensal.map((item) => ({ name: item.mes.slice(0, 3), receitas: item.receitasRecebidas, despesas: item.despesasPagas, saldo: item.saldoAcumulado }));
-  const categoriasCartaoResumo = useMemo(() => getCategoriasCartaoResumo(gastosCanonicos), [getCategoriasCartaoResumo, gastosCanonicos]);
-
   return (
-    <div className="page-grid reports-page reports-page--reimagined">
-      <section className="panel reports-header">
-        <div className="reports-header__content">
-          <div className="reports-header__intro">
-            <h2 className="reports-header__title">Relatorios do periodo</h2>
-            <p className="reports-header__subtitle">
-              Visao executiva do caixa, das categorias e dos cartoes, com separacao clara entre consumo, pagamento e pendencias.
-            </p>
-          </div>
-
-          <form className="form-inline reports-filters" onSubmit={(event) => event.preventDefault()}>
+    <div className="page-grid reports-page">
+      <div className="hf-card reports-controls">
+        <section className="reports-header" aria-label="Período dos relatórios">
+          <form className="reports-filters" onSubmit={(event) => event.preventDefault()}>
             <label className="field reports-filters__field reports-filters__field--orcamento">
-              Orcamento
+              Orçamento
               <select
                 value={effectiveOrcamentoId}
                 onChange={(event) => {
@@ -930,13 +573,13 @@ const RelatoriosPage = ({
                   setSelectedOrcamentoId(nextId);
                 }}
               >
-                {orcamentos.length === 0 ? <option value="">Sem orcamentos</option> : orcamentos.map((orcamento) => (
+                {orcamentos.length === 0 ? <option value="">Sem orçamentos</option> : orcamentos.map((orcamento) => (
                   <option key={orcamento.id} value={orcamento.id}>{orcamento.label}</option>
                 ))}
               </select>
             </label>
             <label className="field reports-filters__field reports-filters__field--inicio">
-              Inicio
+              Início
               <select value={mesInicio || ""} onChange={(event) => setFilters((prev) => ({ ...prev, mesInicio: event.target.value }))}>
                 {mesesOrcamento.map((mes) => <option key={mes} value={mes}>{mes}</option>)}
               </select>
@@ -948,168 +591,30 @@ const RelatoriosPage = ({
               </select>
             </label>
             <label className="field reports-filters__field reports-filters__field--visao">
-              Visao
+              Visão
               <select value={filters.visao} onChange={(event) => setFilters((prev) => ({ ...prev, visao: event.target.value }))}>
                 <option value="Mensal">Mensal</option>
                 <option value="Acumulada">Acumulada</option>
               </select>
             </label>
           </form>
-        </div>
-
-      </section>
-
-      <section className="panel">
-        <TabNavigation tabs={tabs} activeTab={activeTab} onTabChange={setActiveTab} />
-      </section>
+        </section>
+        <nav className="reports-navigation" aria-label="Relatórios">
+          <TabNavigation tabs={tabs} activeTab={activeTab} onTabChange={setActiveTab} />
+        </nav>
+      </div>
 
       <div className="tab-content">
-        {activeTab === "visao-geral" && (
-          <>
-            <section className="panel reports-hero">
-              <KPICard
-                title="Saldo realizado no periodo"
-                value={formatCurrency(saldoRealizado)}
-                subtitle={`Previsto ${formatCurrency(saldoPrevisto)} | Recebido ${formatCurrency(fluxoConsolidado.receitasRecebidas)} | Pago ${formatCurrency(fluxoConsolidado.despesasPagas)}`}
-                color={saldoRealizado >= 0 ? "positive" : "negative"}
-              >
-                <div className="kpi-card__details">
-                  <div className="kpi-card__detail-row"><span>Receitas recebidas x previsto</span><strong>{formatPercent(desvioReceitas)}</strong></div>
-                  <div className="kpi-card__detail-row"><span>Despesas pagas x previsto</span><strong>{formatPercent(desvioDespesas)}</strong></div>
-                  <div className="kpi-card__detail-row"><span>Faturas tecnicas em aberto</span><strong>{formatCurrency(totaisTecnicos.aberto)}</strong></div>
-                </div>
-              </KPICard>
-            </section>
-
-            <section className="reports-grid reports-grid--two">
-              <div className="panel reports-panel-card">
-                <div className="reports-section-head">
-                  <div>
-                    <h3 className="panel-title">Onde prestar atencao</h3>
-                    <p className="reports-section-head__subtitle">Os tres pontos que mais influenciam a leitura deste periodo.</p>
-                  </div>
-                </div>
-                <div className="reports-mini-stack">
-                  <MetricCard title="Maior despesa" value={topCategoriaDespesa?.categoria || "-"} subtitle={topCategoriaDespesa ? formatCurrency(topCategoriaDespesa.referencia) : "Sem dados"} tone="negative" />
-                  <MetricCard title="Maior receita" value={topCategoriaReceita?.categoria || "-"} subtitle={topCategoriaReceita ? formatCurrency(topCategoriaReceita.previsto) : "Sem dados"} tone="positive" />
-                  <MetricCard title="Maior aberto" value={topCategoriaAberta?.categoria || "-"} subtitle={topCategoriaAberta ? formatCurrency(topCategoriaAberta.aberto) : "Sem dados"} tone="warning" />
-                </div>
-              </div>
-
-              <div className="panel reports-panel-card">
-                <div className="reports-section-head">
-                  <div>
-                    <h3 className="panel-title">Comparativo do periodo</h3>
-                    <p className="reports-section-head__subtitle">Planejado e realizado lado a lado para facilitar a leitura executiva.</p>
-                  </div>
-                </div>
-                <HorizontalBar
-                  data={[
-                    { name: "Receita prevista", value: fluxoConsolidado.receitasPrevistas },
-                    { name: "Receita recebida", value: fluxoConsolidado.receitasRecebidas },
-                    { name: "Despesa prevista", value: fluxoConsolidado.despesasPrevistas },
-                    { name: "Despesa paga", value: fluxoConsolidado.despesasPagas }
-                  ]}
-                  height={300}
-                  colors={["#0f766e", "#14b8a6", "#b45309", "#ea580c"]}
-                  showGrid={true}
-                />
-              </div>
-            </section>
-          </>
-        )}
-
-        {activeTab === "fluxo" && (
-          <>
-            <section className="panel">
-              <div className="reports-section-head">
-                <div>
-                  <h3 className="panel-title">Fluxo mensal do caixa</h3>
-                  <p className="reports-section-head__subtitle">Acompanhamento de receitas recebidas, despesas pagas e saldo acumulado oficial.</p>
-                </div>
-              </div>
-              <AreaChart data={fluxoChartData} series={fluxoSeries} height={320} showGrid={true} showLegend={true} />
-            </section>
-
-            <section className="panel">
-              <div className="reports-section-head">
-                <div>
-                  <h3 className="panel-title">Tabela mensal consolidada</h3>
-                  <p className="reports-section-head__subtitle">Resumo do desempenho mes a mes, sem misturar leitura de categoria com leitura de caixa.</p>
-                </div>
-              </div>
-              <DataTable columns={columnsFluxo} rows={fluxoMensal} emptyMessage="Sem dados para o periodo selecionado." />
-            </section>
-          </>
-        )}
-
-        {activeTab === "categorias" && (
-          <>
-            <section className="reports-metrics-grid">
-              <MetricCard title="Categorias de gastos" value={String(categoriasResumo.length)} subtitle={`${gastosResumo.length} grupos consolidados`} tone="neutral" />
-              <MetricCard title="Despesa total" value={formatCurrency(categoriasTotais.referencia)} subtitle="Base canonica da aba Gastos" tone="negative" />
-              <MetricCard title="Despesa paga" value={formatCurrency(categoriasTotais.realizado)} subtitle={`Em aberto ${formatCurrency(categoriasTotais.aberto)}`} tone="highlight" />
-            </section>
-
-            {!consistenciaCategoriasGastos.ok && (
-              <section className="panel">
-                <div className="reports-section-head">
-                  <div>
-                    <h3 className="panel-title">Inconsistencia detectada</h3>
-                    <p className="reports-section-head__subtitle">
-                      Diferencas entre abas. Referencia {formatCurrency(consistenciaCategoriasGastos.diffReferencia)},
-                      Realizado {formatCurrency(consistenciaCategoriasGastos.diffRealizado)},
-                      Aberto {formatCurrency(consistenciaCategoriasGastos.diffAberto)}.
-                    </p>
-                  </div>
-                </div>
-              </section>
-            )}
-
-            {(totalFaturasNaoConciliadas > 0 || totalInconsistencias > 0) && (
-              <section className="panel">
-                <div className="reports-section-head">
-                  <div>
-                    <h3 className="panel-title">Alertas de conciliacao</h3>
-                    <p className="reports-section-head__subtitle">
-                      {`${totalFaturasNaoConciliadas} fatura(s) sem composicao no cartao e ${totalInconsistencias} linha(s) fora da igualdade referencia = realizado + aberto.`}
-                    </p>
-                  </div>
-                </div>
-              </section>
-            )}
-
-            <section className="reports-grid reports-grid--two">
-              <div className="panel report-card">
-                <div className="reports-section-head"><div><h4 className="report-card__title">Distribuicao por categoria</h4><p className="reports-section-head__subtitle">Mesmo conjunto canônico usado na aba Gastos, agregado por categoria.</p></div></div>
-                <PieChart data={categoriasResumo.slice(0, 6).map((row) => ({ name: row.categoria, value: row.referencia }))} height={280} showLegend={true} />
-              </div>
-              <div className="panel report-card">
-                <div className="reports-section-head"><div><h4 className="report-card__title">Receitas por categoria</h4><p className="reports-section-head__subtitle">Visao de apoio para comparar composicao de entrada x saida.</p></div></div>
-                <PieChart data={categoriasReceitasResumo.slice(0, 6).map((row) => ({ name: row.categoria, value: row.previsto }))} height={280} showLegend={true} colors={["#10b981", "#14b8a6", "#06b6d4", "#0ea5e9", "#3b82f6", "#84cc16"]} />
-              </div>
-            </section>
-
-            <section className="panel">
-              <div className="reports-section-head">
-                <div>
-                  <h3 className="panel-title">Categorias agrupadas</h3>
-                  <p className="reports-section-head__subtitle">Abertura por categoria usando os mesmos eventos de gasto da aba Gastos.</p>
-                </div>
-              </div>
-              <DataTable
-                columns={columnsCategoriasResumo}
-                rows={categoriasResumo}
-                emptyMessage="Sem categorias no periodo."
-                onRowClick={(row) => setSelectedGastoGrupo({
-                  ...row,
-                  descricao: "Consolidado por categoria",
-                  modalScope: "categorias"
-                })}
-              />
-            </section>
-          </>
-        )}
+        <ReportsAnalysis
+          key={effectiveOrcamentoId}
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          budget={currentOrcamento}
+          budgets={orcamentos}
+          months={mesesSelecionados}
+          available={mesesOrcamento}
+          data={{ receitas, despesas, cartoes, lancamentosCartao, categorias }}
+        />
 
         {activeTab === "gastos" && (
           <>
@@ -1119,7 +624,7 @@ const RelatoriosPage = ({
             <section className="reports-metrics-grid">
               <MetricCard title="Grupos de gastos" value={String(gastosFiltrados.length)} subtitle="Clique no número para ver os lançamentos" tone="neutral" onValueClick={abrirGastosFiltrados} />
               <MetricCard title="Despesa total" value={formatCurrency(totaisGastosFiltrados.referencia)} subtitle="Clique no valor para ver os lançamentos" tone="negative" onValueClick={abrirGastosFiltrados} />
-              <MetricCard title="Despesa paga" value={formatCurrency(totaisGastosFiltrados.realizado)} subtitle={`Em aberto ${formatCurrency(totaisGastosFiltrados.aberto)}`} tone="highlight" />
+              <MetricCard title="Despesa paga" value={formatCurrency(totaisGastosFiltrados.realizado)} subtitle={`Em aberto ${formatCurrency(totaisGastosFiltrados.aberto)}`} tone="negative" />
             </section>
 
             {!consistenciaCategoriasGastos.ok && (
@@ -1167,25 +672,6 @@ const RelatoriosPage = ({
           </>
         )}
 
-        {activeTab === "cartoes" && (
-          <>
-            <section className="reports-metrics-grid">
-              <MetricCard title="Consumo liquido em cartao" value={formatCurrency(cartoesResumo.reduce((acc, row) => acc + row.liquido, 0))} subtitle={`Creditos ${formatCurrency(cartoesResumo.reduce((acc, row) => acc + row.creditos, 0))}`} tone="highlight" />
-              <MetricCard title="Limite observado" value={formatCurrency(cartoesResumo.reduce((acc, row) => acc + row.limite, 0))} subtitle="Soma dos limites considerados no periodo" tone="neutral" />
-              <MetricCard title="Faturas ainda abertas" value={String(cartoesResumo.filter((row) => row.situacao === "Aberta").length)} subtitle="Combina cartao e mes ainda nao fechados" tone="warning" />
-            </section>
-
-            <section className="panel">
-              <div className="reports-section-head"><div><h3 className="panel-title">Painel analitico de cartoes</h3><p className="reports-section-head__subtitle">Limite, composicao da fatura e nivel de utilizacao por cartao e por mes.</p></div></div>
-              <DataTable columns={columnsCartoesResumo} rows={cartoesResumo} emptyMessage="Sem movimentacao de cartao no periodo." />
-            </section>
-
-            <section className="panel">
-              <div className="reports-section-head"><div><h3 className="panel-title">Categorias que mais puxam a fatura</h3><p className="reports-section-head__subtitle">Ranking das categorias de consumo no cartao para apoiar decisoes rapidas.</p></div></div>
-              <HorizontalBar data={categoriasCartaoResumo.slice(0, 8).map((row) => ({ name: row.categoria, value: row.consumo }))} height={300} colors={["#7c3aed", "#8b5cf6", "#a855f7", "#06b6d4", "#0ea5e9", "#2563eb"]} showGrid={true} />
-            </section>
-          </>
-        )}
       </div>
 
       <Modal

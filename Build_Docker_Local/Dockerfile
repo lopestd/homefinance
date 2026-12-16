@@ -1,28 +1,27 @@
-FROM node:20-bullseye-slim AS frontend-build
-ARG APP_VERSION
-WORKDIR /app/frontend
+ARG HOMEFINANCE_BASE_IMAGE=homefinance-local-base:local
+FROM ${HOMEFINANCE_BASE_IMAGE} AS frontend-build
+WORKDIR /opt/homefinance/frontend
 COPY frontend/package*.json ./
-RUN npm ci
+RUN --mount=type=bind,from=npm_cache,target=/tmp/npm-cache/_cacache,rw \
+    npm ci --offline --include=dev --no-audit --no-fund --cache /tmp/npm-cache
 COPY frontend/ ./
 RUN npm run build
 
-FROM node:20-bullseye-slim
+FROM ${HOMEFINANCE_BASE_IMAGE}
 ARG APP_VERSION
-WORKDIR /app/backend
+WORKDIR /opt/homefinance/backend
 
 ENV NODE_ENV=production
 ENV PORT=3000
 LABEL org.opencontainers.image.title="HomeFinance" \
       org.opencontainers.image.version="${APP_VERSION}"
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 make g++ \
-    && rm -rf /var/lib/apt/lists/*
-
 COPY backend/package*.json ./
-RUN npm ci --omit=dev
+RUN --mount=type=bind,from=npm_cache,target=/tmp/npm-cache/_cacache,rw \
+    npm_config_nodedir=/usr/local npm ci --offline --omit=dev --no-audit --no-fund --cache /tmp/npm-cache \
+    && node -e 'require("argon2")'
 COPY backend/ ./
-COPY --from=frontend-build /app/frontend/dist /app/frontend/dist
+COPY --from=frontend-build /opt/homefinance/frontend/dist /opt/homefinance/frontend/dist
 
 EXPOSE 3000
 

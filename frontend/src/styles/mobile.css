@@ -1117,41 +1117,6 @@
     min-width: 0 !important;
   }
 
-  /* Reports Header */
-  .reports-header__content {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .reports-filters {
-    width: 100%;
-    display: grid !important;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-  }
-
-  .reports-filters__field--orcamento {
-    order: 1;
-  }
-
-  .reports-filters__field--visao {
-    order: 2;
-  }
-
-  .reports-filters__field--inicio {
-    order: 3;
-  }
-
-  .reports-filters__field--fim {
-    order: 4;
-  }
-
-  .reports-filters .field {
-    flex: none;
-    width: 100%;
-    min-width: 0;
-  }
-
   /* Tab Navigation */
   .tab-navigation {
     padding: 3px;
@@ -1195,10 +1160,6 @@
 
   .reports-category-callout__legend {
     justify-content: flex-start;
-  }
-
-  .reports-metrics-grid {
-    grid-template-columns: 1fr;
   }
 
   .reports-gastos-modal {
@@ -1479,11 +1440,6 @@
     font-size: 16px;
   }
 
-  /* Reports Header Title */
-  .reports-header__title {
-    font-size: 16px;
-  }
-
   /* Dashboard Metric Cards */
   .dashboard-metric-card__value {
     font-size: 20px;
@@ -1509,11 +1465,6 @@
 
   .dashboard-progress-card__value-item {
     padding-right: 6px;
-  }
-
-  /* Filters */
-  .reports-filters .field {
-    flex: 1 1 100%;
   }
 
   /* KPI Card */
@@ -1567,4 +1518,28 @@
     grid-template-columns: 80px 60px repeat(6, 55px);
     min-width: 470px;
   }
+}
+
+@media (max-width: 560px) {
+  /* Filters */
+  .reports-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tab-navigation {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .tab-navigation__item {
+    grid-column: span 2;
+    min-width: 0;
+    padding-inline: 2px;
+    white-space: normal;
+  }
+
+  .tab-navigation__item:nth-last-child(-n+2) {
+    grid-column: span 3;
+  }
+
 }
