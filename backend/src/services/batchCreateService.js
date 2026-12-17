@@ -40,30 +40,41 @@ const parseMoneyToCents = (value) => {
   return Math.round(amount * 100);
 };
 
-const assertOrcamentoByAnoMes = async (client, userId, payload) => {
+const assertOrcamentoByAnoMes = async (client, userId, payload, permiteViradaDeAno = false) => {
   const ano = parseYearFromDate(payload?.data);
   if (!ano) {
     throwBadRequest("Data do lançamento de cartão inválida. Use o formato YYYY-MM-DD.");
   }
 
+  const { orcamentoId, mesReferencia, cartaoId, data } = payload;
+  const anosAceitos = [ano];
+  if (permiteViradaDeAno && mesReferencia === 1 && /^\d{4}-12-(0[1-9]|[12]\d|3[01])$/.test(data)) {
+    anosAceitos.push(ano + 1);
+  }
+
   const result = await client.query(
-    `SELECT 1
+    `SELECT o.ano
        FROM admhomefinance.orcamentos o
        JOIN admhomefinance.orcamento_meses om
          ON om.orcamento_id = o.id
         AND om.id_usuario = o.id_usuario
       WHERE o.id_usuario = $1
         AND o.id = $2
-        AND o.ano = $3
+        AND o.ano = ANY($3::smallint[])
         AND om.mes = $4
       LIMIT 1`,
-    [userId, payload.orcamentoId, ano, payload.mesReferencia]
+    [userId, orcamentoId, anosAceitos, mesReferencia]
   );
 
   if (result.rowCount === 0) {
     throwBadRequest(
-      `Orçamento ${payload.orcamentoId} não corresponde ao ano/data e mês de referência do lançamento.`
+      `Orçamento ${orcamentoId} não corresponde ao ano/data e mês de referência do lançamento.`
     );
+  }
+
+  const anoFatura = Number(result.rows[0].ano);
+  if (anoFatura !== ano) {
+    await assertFaturasAbertas(client, userId, cartaoId, [{ orcamentoId, ano: anoFatura, mes: mesReferencia }]);
   }
 };
 
@@ -667,7 +678,7 @@ const createLancamentoCartao = async (payload, userId) => {
     await assertExistingIds(client, "categorias", "id", userId, new Set([parsed.categoriaId]), "Categoria");
     await assertExistingIds(client, "cartoes", "id", userId, new Set([parsed.cartaoId]), "Cartão");
     await assertExistingIds(client, "orcamentos", "id", userId, new Set([parsed.orcamentoId]), "Orçamento");
-    await assertOrcamentoByAnoMes(client, userId, parsed);
+    await assertOrcamentoByAnoMes(client, userId, parsed, parsed.tipoRecorrencia === "EVENTUAL");
 
     const result = await configRepository.insertLancamentoCartao(client, { ...parsed, userId });
     const lancamentoId = result.rows[0].id;
@@ -760,20 +771,27 @@ const updateLancamentoCartao = async (lancamentoId, payload, userId) => {
     await assertExistingIds(client, "categorias", "id", userId, new Set([parsed.categoriaId]), "Categoria");
     await assertExistingIds(client, "cartoes", "id", userId, new Set([parsed.cartaoId]), "Cartão");
     await assertExistingIds(client, "orcamentos", "id", userId, new Set([parsed.orcamentoId]), "Orçamento");
-    await assertOrcamentoByAnoMes(client, userId, parsed);
-
     const exists = await client.query(
-      "SELECT id, tipo_recorrencia, parcela_atual, total_parcelas FROM admhomefinance.lancamentos_cartao WHERE id = $1 AND id_usuario = $2",
+      `SELECT tipo_recorrencia, parcela_atual, total_parcelas, cartao_id, orcamento_id, mes_referencia
+         FROM admhomefinance.lancamentos_cartao
+        WHERE id = $1 AND id_usuario = $2`,
       [id, userId]
     );
-    if (exists.rowCount === 0) {
+    const existing = exists.rows[0];
+    const tipoRecorrenciaFinal = parsed.tipoRecorrencia || existing?.tipo_recorrencia || null;
+    const permiteViradaDeAno = existing?.tipo_recorrencia === "EVENTUAL" &&
+      tipoRecorrenciaFinal === "EVENTUAL" &&
+      Number(existing.cartao_id) === parsed.cartaoId &&
+      Number(existing.orcamento_id) === parsed.orcamentoId &&
+      existing.mes_referencia === parsed.mesReferencia;
+    await assertOrcamentoByAnoMes(client, userId, parsed, permiteViradaDeAno);
+
+    if (!existing) {
       const error = new Error("Lançamento não encontrado.");
       error.status = 404;
       throw error;
     }
 
-    const existing = exists.rows[0];
-    const tipoRecorrenciaFinal = parsed.tipoRecorrencia || existing.tipo_recorrencia || null;
     let parcelaAtualFinal = parsed.parcelaAtual ?? existing.parcela_atual ?? null;
     let totalParcelasFinal = parsed.totalParcelas ?? existing.total_parcelas ?? null;
     if (tipoRecorrenciaFinal !== "PARCELADO") {
